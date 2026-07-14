@@ -1,0 +1,27 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root{
+  --ink:#2B2B2B;
+  --paper:#EDF1F5;
+  --card:#FFFFFF;
+  --line:#CBD6E2;
+  --navy:#1F5FA8;
+  --navy-2:#164B87;
+  --navy-dark:#0F3A6B;
+  --amber:#E8A33D;
+  --amber-soft:#FCEFD6;
+  --teal:#3C8C5C;
+  --teal-soft:#E1F1E5;
+  --red:#C0392B;
+  --red-soft:#F8DEDA;
+  --muted:#5B6672;
+  --stripe:#F3F7FB;
+}
+
+body{font-family:Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; background:var(--paper); color:var(--ink);}
+.card{background:var(--card);border:1px solid var(--line);border-radius:6px;box-shadow:0 1px 2px rgba(15,58,107,0.06);} 
+.badge{font-size:11px;font-weight:700;padding:2px 7px;border-radius:3px;letter-spacing:.01em;}
+
+.focus-ring:focus{outline:2px solid var(--navy);outline-offset:1px}

@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Apni Vidhya — Institution Management Platform</title>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+
+<style>
+  :root{
+    --ink:#2B2B2B;
+    --paper:#EDF1F5;
+    --card:#FFFFFF;
+    --line:#CBD6E2;
+    --navy:#1F5FA8;
+    --navy-2:#164B87;
+    --navy-dark:#0F3A6B;
+    --amber:#E8A33D;
+    --amber-soft:#FCEFD6;
+    --teal:#3C8C5C;
+    --teal-soft:#E1F1E5;
+    --red:#C0392B;
+    --red-soft:#F8DEDA;
+    --muted:#5B6672;
+    --stripe:#F3F7FB;
+  }
+  *{box-sizing:border-box;}
+  body{font-family:'Segoe UI',Arial,Helvetica,sans-serif;background:var(--paper);color:var(--ink);margin:0;font-size:14px;}
+  .disp{font-family:'Segoe UI',Arial,Helvetica,sans-serif;}
+  ::-webkit-scrollbar{width:8px;height:8px;}
+  ::-webkit-scrollbar-thumb{background:#B7C4D1;border-radius:2px;}
+  .tab-active{background:var(--navy);color:#fff;}
+  .tab-inactive{color:#243447;}
+  .tab-inactive:hover{background:#E3EAF1;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:3px;box-shadow:0 1px 2px rgba(15,58,107,0.06);}
+  .badge{font-size:11px;font-weight:700;padding:2px 7px;border-radius:3px;letter-spacing:.01em;}
+  .fade-in{animation:fadeIn .2s ease;}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(3px);}to{opacity:1;transform:translateY(0);}}
+  input,select,textarea{font-family:'Segoe UI',Arial,sans-serif;}
+  .focus-ring:focus{outline:2px solid var(--navy);outline-offset:1px;}
+  .etlab-table th{background:var(--navy);color:#fff;font-weight:600;}
+  .etlab-table tr:nth-child(even){background:var(--stripe);}
+  .etlab-table td,.etlab-table th{border:1px solid var(--line);}
+  .crumb{font-size:12px;color:var(--muted);}
+  .crumb b{color:var(--navy-dark);}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react,stage-3">
+const {useState,useMemo,useEffect,useRef} = React;
+
+/* ---------------- Lightweight dependency-free SVG charts ---------------- */
+function MiniLineChart({data,dataKey,labelKey,height=180,color='#1F5FA8',min,max}){
+  const w=560,h=height,pad={t:14,r:14,b:24,l:30};
+  const vals = data.map(d=>d[dataKey]);
+  const lo = min!==undefined?min:Math.min(...vals);
+  const hi = max!==undefined?max:Math.max(...vals);
+  const range = (hi-lo)||1;
+  const stepX = (w-pad.l-pad.r)/(data.length-1||1);
+  const pts = data.map((d,i)=>{
+    const x = pad.l + i*stepX;
+    const y = pad.t + (h-pad.t-pad.b) * (1 - (d[dataKey]-lo)/range);
+    return [x,y];
+  });
+  const path = pts.map((p,i)=>(i===0?'M':'L')+p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ');
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} width="100%" height={h} style={{overflow:'visible'}}>
+      {[0,0.5,1].map(f=>{
+        const y = pad.t + (h-pad.t-pad.b)*f;
+        return <line key={f} x1={pad.l} x2={w-pad.r} y1={y} y2={y} stroke="#E4EAF0" strokeWidth="1" />;
+      })}
+      <path d={path} fill="none" stroke={color} strokeWidth="2.5" />
+      {pts.map((p,i)=><circle key={i} cx={p[0]} cy={p[1]} r="3.2" fill={color} />)}
+      {data.map((d,i)=><text key={i} x={pad.l+i*stepX} y={h-6} fontSize="10" textAnchor="middle" fill="#5B6672">{d[labelKey]}</text>)}
+    </svg>
+  );
+}
+function MiniBarChart({data,labelKey,bars,height=200}){
+  const w=560,h=height,pad={t:10,r:10,b:24,l:10};
+  const maxVal = Math.max(...data.flatMap(d=>bars.map(b=>d[b.key])),1);
+  const groupW = (w-pad.l-pad.r)/data.length;
+  const barW = Math.min(18,(groupW-10)/bars.length);
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} width="100%" height={h}>
+      {data.map((d,gi)=>{
+        const gx = pad.l + gi*groupW + (groupW - bars.length*barW - (bars.length-1)*4)/2;
+        return (
+          <g key={gi}>
+            {bars.map((b,bi)=>{
+              const val = d[b.key];
+              const barH = (val/maxVal)*(h-pad.t-pad.b);
+              const x = gx + bi*(barW+4);
+              const y = h-pad.b-barH;
+              return <rect key={b.key} x={x} y={y} width={barW} height={barH} fill={b.color} rx="2" />;
+            })}
+            <text x={gx + (bars.length*barW)/2} y={h-6} fontSize="9.5" textAnchor="middle" fill="#5B6672">{d[labelKey]}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+function MiniDonut({data,size=170,thickness=26}){
+  const total = data.reduce((a,d)=>a+d.value,0)||1;
+  const r = size/2 - thickness/2;
+  const cx=size/2, cy=size/2;
+  let angle = -90;
+  const slices = data.map(d=>{
+    const frac = d.value/total;
+    const startAngle = angle;
+    const sweep = frac*360;
+    angle += sweep;
+    const endAngle = angle;
+    const large = sweep>180?1:0;
+    const toXY = (a)=>[cx + r*Math.cos(a*Math.PI/180), cy + r*Math.sin(a*Math.PI/180)];
+    const [x1,y1] = toXY(startAngle);
+    const [x2,y2] = toXY(endAngle);
+    return {d:`M ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2}`, color:d.color, key:d.name};
+  });
+  return (
+    <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size}>
+      {slices.map(s=><path key={s.key} d={s.d} fill="none" stroke={s.color} strokeWidth={thickness} />)}
+      <text x={cx} y={cy} textAnchor="middle" dominantBaseline="middle" fontSize="20" fontWeight="700" fill="var(--navy-dark)">{total}</text>
+    </svg>
+  );
+}
+
+/* ---------------- Mock seed data ---------------- */
+const COURSES = [
+  {id:'c1',name:'NEET Foundation',duration:'12 months',fee:45000,batches:2},
+  {id:'c2',name:'JEE Advanced Crash',duration:'6 months',fee:38000,batches:1},
+  {id:'c3',name:'Spoken English Pro',duration:'3 months',fee:9000,batches:2},
+  {id:'c4',name:'Full Stack Dev Bootcamp',duration:'5 months',fee:52000,batches:1},
+];
+
+const FACULTY = ['Dr. Meera Nair','Arun Kurup','Sandra Thomas','Vishnu P.S','Divya Menon'];
+const ROOMS = ['Room A1','Room A2','Lab B1','Room C3','Seminar Hall'];
+
+let batchSeed = [
+  {id:'b1',course:'c1',name:'NEET-A Morning',faculty:'Dr. Meera Nair',capacity:40,enrolled:36,schedule:'Mon-Sat, 7:00–9:00 AM'},
+  {id:'b1x',course:'c1',name:'NEET-B Evening',faculty:'Sandra Thomas',capacity:40,enrolled:29,schedule:'Mon-Sat, 5:00–7:00 PM'},
+  {id:'b2',course:'c2',name:'JEE Crash 26',faculty:'Arun Kurup',capacity:30,enrolled:28,schedule:'Mon-Fri, 9:00–12:00 PM'},
+  {id:'b3',course:'c3',name:'SEP Batch 4',faculty:'Divya Menon',capacity:20,enrolled:14,schedule:'Tue/Thu/Sat, 6:00–7:30 PM'},
+  {id:'b3x',course:'c3',name:'SEP Batch 5',faculty:'Divya Menon',capacity:20,enrolled:9,schedule:'Mon/Wed/Fri, 4:00–5:30 PM'},
+  {id:'b4',course:'c4',name:'FSD Cohort 3',faculty:'Vishnu P.S',capacity:25,enrolled:22,schedule:'Mon-Fri, 2:00–6:00 PM'},
+];
+
+const firstNames = ['Aiswarya','Rahul','Fathima','Nikhil','Sreelakshmi','Akhil','Devika','Midhun','Anjali','Rohan','Kavya','Sachin','Meera','Vishal','Neha','Adithya','Pooja','Gokul','Amritha','Sujith'];
+const lastNames = ['Menon','Nair','Pillai','Varma','Kurup','Thomas','Raj','Das','Krishnan','Mathew'];
+function genStudents(n){
+  const arr=[];
+  for(let i=0;i<n;i++){
+    const b = batchSeed[i % batchSeed.length];
+    const fn = firstNames[i % firstNames.length];
+    const ln = lastNames[(i*3+1) % lastNames.length];
+    arr.push({
+      id:'s'+(i+1),
+      name:`${fn} ${ln}`,
+      batchId:b.id,
+      course:b.course,
+      phone:`9${(700000000+i*137).toString().slice(0,9)}`,
+      email:`${fn.toLowerCase()}.${ln.toLowerCase()}${i}@mail.com`,
+      status: i%17===0?'pending':'active',
+      feeStatus: i%5===0?'due':(i%9===0?'overdue':'paid'),
+      attendancePct: 65 + ((i*7)%35),
+      avgScore: 50 + ((i*11)%48),
+      joined:'2026-0'+(1+(i%6))+'-'+(10+(i%18)),
+    });
+  }
+  return arr;
+}
+const STUDENTS_SEED = genStudents(58);
+
+const TESTS_SEED = [
+  {id:'t1',title:'NEET Mock Test 7',batch:'NEET-A Morning',date:'2026-07-10',avg:64,max:720,submissions:34},
+  {id:'t2',title:'JEE Physics Unit Test',batch:'JEE Crash 26',date:'2026-07-08',avg:58,max:100,submissions:27},
+  {id:'t3',title:'Spoken English Assessment 2',batch:'SEP Batch 4',date:'2026-07-05',avg:72,max:100,submissions:13},
+];
+
+const MATERIALS_SEED = [
+  {id:'m1',title:'Organic Chemistry Notes - Ch.12',type:'PDF',batch:'NEET-A Morning',uploaded:'2026-07-11'},
+  {id:'m2',title:'Rotational Dynamics Lecture',type:'Video',batch:'JEE Crash 26',uploaded:'2026-07-09'},
+  {id:'m3',title:'React Hooks Assignment',type:'Assignment',batch:'FSD Cohort 3',uploaded:'2026-07-12'},
+];
+
+const ANNOUNCEMENTS_SEED = [
+  {id:'a1',title:'Fee due reminder — July batch',audience:'Parents',channel:'WhatsApp',date:'2026-07-13'},
+  {id:'a2',title:'NEET Mock Test 7 results published',audience:'Students',channel:'App + WhatsApp',date:'2026-07-11'},
+  {id:'a3',title:'Faculty meeting rescheduled to Friday',audience:'Faculty',channel:'App',date:'2026-07-10'},
+];
+
+const DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat'];
+const SLOTS = ['7:00–9:00','9:00–11:00','11:00–1:00','2:00–4:00','4:00–6:00','6:00–8:00'];
+function genTimetable(){
+  const grid = {};
+  DAYS.forEach(d=>{ grid[d]={}; SLOTS.forEach((s,i)=>{
+    if((d.charCodeAt(0)+i)%3!==0){
+      const b = batchSeed[(d.charCodeAt(0)+i)%batchSeed.length];
+      grid[d][s] = {batch:b.name, faculty:b.faculty, room:ROOMS[(d.charCodeAt(0)+i)%ROOMS.length]};
+    } else grid[d][s]=null;
+  });});
+  return grid;
+}
+
+/* ---------------- Small UI atoms ---------------- */
+function Badge({children,tone='navy'}){
+  const map = {
+    navy:{background:'#EEF0FA',color:'var(--navy-2)'},
+    amber:{background:'var(--amber-soft)',color:'#8A5324'},
+    teal:{background:'var(--teal-soft)',color:'var(--teal)'},
+    red:{background:'var(--red-soft)',color:'var(--red)'},
+    gray:{background:'#EDEDE9',color:'var(--muted)'},
+  };
+  return <span className="badge" style={map[tone]}>{children}</span>;
+}
+function StatCard({label,value,sub,tone}){
+  return (
+    <div className="card p-5 flex flex-col gap-1 fade-in">
+      <span className="text-xs font-semibold tracking-wide uppercase" style={{color:'var(--muted)'}}>{label}</span>
+      <span className="disp text-3xl font-semibold" style={{color:'var(--navy)'}}>{value}</span>
+      {sub && <span className="text-xs" style={{color: tone==='up'?'var(--teal)':tone==='down'?'var(--red)':'var(--muted)'}}>{sub}</span>}
+    </div>
+  );
+}
+function SectionHeader({eyebrow,title,action}){
+  return (
+    <div className="flex items-center justify-between mb-4 pb-2" style={{borderBottom:'2px solid var(--navy)'}}>
+      <h2 className="disp text-lg font-bold" style={{color:'var(--navy-dark)'}}>{title}</h2>
+      {action}
+    </div>
+  );
+}
+function Button({children,onClick,variant='primary',className='',type='button'}){
+  const base = "px-3 py-1.5 rounded-sm text-sm font-semibold transition focus-ring border";
+  const styles = variant==='primary'
+    ? {background:'var(--navy)',color:'#fff'}
+    : variant==='amber'
+    ? {background:'var(--amber)',color:'#fff'}
+    : {background:'#fff',color:'var(--navy)',border:'1px solid var(--line)'};
+  return <button type={type} onClick={onClick} className={base+' '+className} style={styles}>{children}</button>;
+}
+function Modal({open,onClose,title,children}){
+  if(!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{background:'rgba(22,26,43,0.45)'}} onClick={onClose}>
+      <div className="card w-full max-w-lg p-6 fade-in" onClick={e=>e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="disp text-lg font-semibold" style={{color:'var(--navy)'}}>{title}</h3>
+          <button onClick={onClose} className="text-xl leading-none" style={{color:'var(--muted)'}}>&times;</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Dashboard ---------------- */
+function Dashboard({students,batches,tests}){
+  const totalStudents = students.length;
+  const activeBatches = batches.length;
+  const feeDue = students.filter(s=>s.feeStatus!=='paid').length;
+  const avgAttendance = Math.round(students.reduce((a,s)=>a+s.attendancePct,0)/students.length);
+
+  const attendanceTrend = [
+    {day:'Mon',pct:88},{day:'Tue',pct:91},{day:'Wed',pct:85},{day:'Thu',pct:93},{day:'Fri',pct:89},{day:'Sat',pct:81},
+  ];
+  const feeSplit = [
+    {name:'Paid',value:students.filter(s=>s.feeStatus==='paid').length,color:'#2E7D6E'},
+    {name:'Due',value:students.filter(s=>s.feeStatus==='due').length,color:'#E8944A'},
+    {name:'Overdue',value:students.filter(s=>s.feeStatus==='overdue').length,color:'#C1503F'},
+  ];
+  const batchLoad = batches.map(b=>({name:b.name.split(' ')[0],enrolled:b.enrolled,capacity:b.capacity}));
+
+  return (
+    <div className="fade-in">
+      <SectionHeader eyebrow="Overview" title="Good morning, here's today's snapshot" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+        <StatCard label="Total Students" value={totalStudents} sub="+4 pending approval" />
+        <StatCard label="Active Batches" value={activeBatches} sub="across 4 courses" />
+        <StatCard label="Avg. Attendance" value={avgAttendance+'%'} sub="last 7 days" tone={avgAttendance>85?'up':'down'} />
+        <StatCard label="Fees Pending" value={feeDue} sub="students with dues" tone="down" />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
+        <div className="card p-5 lg:col-span-2">
+          <div className="text-sm font-semibold mb-3" style={{color:'var(--navy)'}}>Weekly attendance trend</div>
+          <MiniLineChart data={attendanceTrend} dataKey="pct" labelKey="day" min={70} max={100} color="var(--navy)" />
+        </div>
+        <div className="card p-5">
+          <div className="text-sm font-semibold mb-3" style={{color:'var(--navy)'}}>Fee status split</div>
+          <div className="flex justify-center">
+            <MiniDonut data={feeSplit} />
+          </div>
+          <div className="flex justify-center gap-3 mt-2 text-xs">
+            {feeSplit.map(e=><span key={e.name} className="flex items-center gap-1"><span className="w-2 h-2 rounded-full inline-block" style={{background:e.color}}></span>{e.name} ({e.value})</span>)}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="card p-5 lg:col-span-2">
+          <div className="text-sm font-semibold mb-3" style={{color:'var(--navy)'}}>Batch capacity utilisation</div>
+          <MiniBarChart data={batchLoad} labelKey="name" bars={[{key:'capacity',color:'#CBD6E2'},{key:'enrolled',color:'var(--navy)'}]} />
+        </div>
+        <div className="card p-5">
+          <div className="text-sm font-semibold mb-3" style={{color:'var(--navy)'}}>Recent test results</div>
+          <div className="flex flex-col gap-3">
+            {tests.map(t=>(
+              <div key={t.id} className="flex items-center justify-between text-sm">
+                <div>
+                  <div className="font-medium" style={{color:'var(--navy)'}}>{t.title}</div>
+                  <div className="text-xs" style={{color:'var(--muted)'}}>{t.batch}</div>
+                </div>
+                <Badge tone="teal">{t.avg}/{t.max}</Badge>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Courses & Batches ---------------- */
+function CoursesBatches({courses,batches,setBatches}){
+  const [showModal,setShowModal] = useState(false);
+  const [form,setForm] = useState({name:'',course:courses[0].id,faculty:FACULTY[0],capacity:30,schedule:''});
+
+  function addBatch(e){
+    e.preventDefault();
+    setBatches([...batches,{id:'b'+Date.now(),course:form.course,name:form.name||'New Batch',faculty:form.faculty,capacity:Number(form.capacity),enrolled:0,schedule:form.schedule||'TBD'}]);
+    setShowModal(false);
+    setForm({name:'',course:courses[0].id,faculty:FACULTY[0],capacity:30,schedule:''});
+  }
+
+  return (
+    <div className="fade-in">
+      <SectionHeader eyebrow="Academics" title="Courses & Batch Management" action={<Button variant="amber" onClick={()=>setShowModal(true)}>+ New Batch</Button>} />
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+        {courses.map(c=>{
+          const cbatches = batches.filter(b=>b.course===c.id);
+          return (
+            <div key={c.id} className="card p-5">
+              <div className="flex items-start justify-between mb-2">
+                <h3 className="disp text-lg font-semibold" style={{color:'var(--navy)'}}>{c.name}</h3>
+                <Badge tone="amber">₹{c.fee.toLocaleString('en-IN')}</Badge>
+              </div>
+              <div className="text-xs mb-3" style={{color:'var(--muted)'}}>Duration: {c.duration} · {cbatches.length} batch{cbatches.length!==1?'es':''}</div>
+              <div className="flex flex-col gap-2">
+                {cbatches.map(b=>{
+                  const pct = Math.round((b.enrolled/b.capacity)*100);
+                  return (
+                    <div key={b.id} className="flex items-center justify-between text-sm p-2 rounded-lg" style={{background:'#F7F6F1'}}>
+                      <div>
+                        <div className="font-medium" style={{color:'var(--navy)'}}>{b.name}</div>
+                        <div className="text-xs" style={{color:'var(--muted)'}}>{b.faculty} · {b.schedule}</div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-xs font-semibold" style={{color: pct>90?'var(--red)':'var(--teal)'}}>{b.enrolled}/{b.capacity}</div>
+                        <div className="w-20 h-1.5 rounded-full mt-1" style={{background:'#E4E3DD'}}>
+                          <div className="h-1.5 rounded-full" style={{width:pct+'%',background: pct>90?'var(--red)':'var(--navy)'}}></div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <Modal open={showModal} onClose={()=>setShowModal(false)} title="Create new batch">
+        <form onSubmit={addBatch} className="flex flex-col gap-3">
+          <label className="text-sm font-medium" style={{color:'var(--navy)'}}>Batch name
+            <input className="w-full mt-1 p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="e.g. NEET-C Weekend" />
+          </label>
+          <label className="text-sm font-medium" style={{color:'var(--navy)'}}>Course
+            <select className="w-full mt-1 p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={form.course} onChange={e=>setForm({...form,course:e.target.value})}>
+              {courses.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+          <label className="text-sm font-medium" style={{color:'var(--navy)'}}>Faculty
+            <select className="w-full mt-1 p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={form.faculty} onChange={e=>setForm({...form,faculty:e.target.value})}>
+              {FACULTY.map(f=><option key={f} value={f}>{f}</option>)}
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-sm font-medium" style={{color:'var(--navy)'}}>Capacity
+              <input type="number" className="w-full mt-1 p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={form.capacity} onChange={e=>setForm({...form,capacity:e.target.value})} />
+            </label>
+            <label className="text-sm font-medium" style={{color:'var(--navy)'}}>Schedule
+              <input className="w-full mt-1 p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={form.schedule} onChange={e=>setForm({...form,schedule:e.target.value})} placeholder="Mon-Sat, 7-9AM" />
+            </label>
+          </div>
+          <Button type="submit" className="mt-2">Create batch</Button>
+        </form>
+      </Modal>
+    </div>
+  );
+}
+
+/* ---------------- Student Management ---------------- */
+function StudentManagement({students,setStudents,batches}){
+  const [query,setQuery] = useState('');
+  const [filter,setFilter] = useState('all');
+  const [selected,setSelected] = useState(null);
+
+  const filtered = useMemo(()=>{
+    return students.filter(s=>{
+      const matchesQuery = s.name.toLowerCase().includes(query.toLowerCase());
+      const matchesFilter = filter==='all' ? true : filter==='pending' ? s.status==='pending' : s.feeStatus===filter;
+      return matchesQuery && matchesFilter;
+    });
+  },[students,query,filter]);
+
+  function approve(id){
+    setStudents(students.map(s=>s.id===id?{...s,status:'active'}:s));
+  }
+
+  const batchName = (id)=> batches.find(b=>b.id===id)?.name || '—';
+
+  return (
+    <div className="fade-in">
+      <SectionHeader eyebrow="People" title="Student Management" />
+      <div className="flex flex-col sm:flex-row gap-3 mb-4">
+        <input className="p-2 rounded-sm border focus-ring flex-1" style={{borderColor:'var(--line)'}} placeholder="Search students..." value={query} onChange={e=>setQuery(e.target.value)} />
+        <select className="p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={filter} onChange={e=>setFilter(e.target.value)}>
+          <option value="all">All students</option>
+          <option value="pending">Pending admission</option>
+          <option value="due">Fee due</option>
+          <option value="overdue">Fee overdue</option>
+        </select>
+      </div>
+
+      <div className="card overflow-hidden">
+        <div className="overflow-x-auto">
+        <table className="w-full text-sm etlab-table" style={{borderCollapse:"collapse"}}>
+          <thead>
+            <tr style={{background:'#F7F6F1'}}>
+              {['Name','Batch','Status','Attendance','Avg. Score','Fee','' ].map(h=>
+                <th key={h} className="text-left px-4 py-2 text-xs font-semibold uppercase tracking-wide" style={{color:'#fff'}}>{h}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.slice(0,20).map(s=>(
+              <tr key={s.id} className="border-t" style={{borderColor:'var(--line)'}}>
+                <td className="px-4 py-3 font-medium cursor-pointer" style={{color:'var(--navy)'}} onClick={()=>setSelected(s)}>{s.name}</td>
+                <td className="px-4 py-3" style={{color:'var(--muted)'}}>{batchName(s.batchId)}</td>
+                <td className="px-4 py-3">{s.status==='pending' ? <Badge tone="amber">Pending</Badge> : <Badge tone="teal">Active</Badge>}</td>
+                <td className="px-4 py-3">
+                  <span style={{color: s.attendancePct<75 ? 'var(--red)' : 'inherit', fontWeight: s.attendancePct<75?700:400}}>{s.attendancePct}%</span>
+                  {s.attendancePct<75 && <span className="ml-1"><Badge tone="red">Condonation</Badge></span>}
+                </td>
+                <td className="px-4 py-3">{s.avgScore}% <span className="text-xs" style={{color:'var(--muted)'}}>(Internal)</span></td>
+                <td className="px-4 py-3">
+                  {s.feeStatus==='paid' && <Badge tone="teal">Paid</Badge>}
+                  {s.feeStatus==='due' && <Badge tone="amber">Due</Badge>}
+                  {s.feeStatus==='overdue' && <Badge tone="red">Overdue</Badge>}
+                </td>
+                <td className="px-4 py-3 text-right">
+                  {s.status==='pending' && <Button variant="secondary" onClick={()=>approve(s.id)}>Approve</Button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </div>
+        <div className="px-4 py-3 text-xs" style={{color:'var(--muted)',borderTop:'1px solid var(--line)'}}>Showing {Math.min(20,filtered.length)} of {filtered.length} students</div>
+      </div>
+
+      <Modal open={!!selected} onClose={()=>setSelected(null)} title={selected?.name}>
+        {selected && (
+          <div className="flex flex-col gap-2 text-sm">
+            <div><span style={{color:'var(--muted)'}}>Batch:</span> <strong>{batchName(selected.batchId)}</strong></div>
+            <div><span style={{color:'var(--muted)'}}>Phone:</span> {selected.phone}</div>
+            <div><span style={{color:'var(--muted)'}}>Email:</span> {selected.email}</div>
+            <div><span style={{color:'var(--muted)'}}>Joined:</span> {selected.joined}</div>
+            <div><span style={{color:'var(--muted)'}}>Attendance:</span> {selected.attendancePct}%</div>
+            <div><span style={{color:'var(--muted)'}}>Average test score:</span> {selected.avgScore}%</div>
+            <div><span style={{color:'var(--muted)'}}>Fee status:</span> {selected.feeStatus}</div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
+/* ---------------- Attendance ---------------- */
+function Attendance({students,batches}){
+  const [batchId,setBatchId] = useState(batches[0].id);
+  const [date,setDate] = useState('2026-07-14');
+  const roster = students.filter(s=>s.batchId===batchId);
+  const [marks,setMarks] = useState(()=>Object.fromEntries(roster.map(s=>[s.id,'present'])));
+
+  useEffect(()=>{
+    setMarks(Object.fromEntries(students.filter(s=>s.batchId===batchId).map(s=>[s.id,'present'])));
+  },[batchId]);
+
+  const presentCount = Object.values(marks).filter(v=>v==='present').length;
+  const absentees = roster.filter(s=>marks[s.id]==='absent');
+
+  const trend = [
+    {day:'Mon',pct:90},{day:'Tue',pct:87},{day:'Wed',pct:92},{day:'Thu',pct:85},{day:'Fri',pct:88},{day:'Sat',pct:82},
+  ];
+
+  return (
+    <div className="fade-in">
+      <SectionHeader eyebrow="Daily Tracking" title="Attendance Management" />
+      <div className="flex flex-col sm:flex-row gap-3 mb-4">
+        <select className="p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={batchId} onChange={e=>setBatchId(e.target.value)}>
+          {batches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
+        </select>
+        <input type="date" className="p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={date} onChange={e=>setDate(e.target.value)} />
+        <div className="ml-auto flex items-center gap-2 text-sm">
+          <Badge tone="teal">{presentCount} present</Badge>
+          <Badge tone="red">{roster.length-presentCount} absent</Badge>
+        </div>
+      </div>
+      <div className="text-xs mb-4" style={{color:'var(--muted)'}}>75% minimum attendance rule applied (KTU/ETLAB convention) — students below threshold are flagged for condonation.</div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="card p-4 lg:col-span-2 overflow-x-auto">
+          <table className="w-full text-sm etlab-table" style={{borderCollapse:"collapse"}}>
+            <thead>
+              <tr style={{background:'#F7F6F1'}}>
+                <th className="text-left px-3 py-2 text-xs font-semibold uppercase" style={{color:'#fff'}}>Student</th>
+                <th className="text-left px-3 py-2 text-xs font-semibold uppercase" style={{color:'#fff'}}>Mark</th>
+              </tr>
+            </thead>
+            <tbody>
+              {roster.map(s=>(
+                <tr key={s.id} className="border-t" style={{borderColor:'var(--line)'}}>
+                  <td className="px-3 py-2 font-medium" style={{color:'var(--navy)'}}>{s.name}</td>
+                  <td className="px-3 py-2">
+                    <div className="flex gap-1">
+                      {['present','absent','late','OD'].map(opt=>(
+                        <button key={opt} onClick={()=>setMarks({...marks,[s.id]:opt})}
+                          className="px-2.5 py-1 rounded-md text-xs font-semibold border focus-ring"
+                          style={ marks[s.id]===opt
+                            ? {background: opt==='present'?'var(--teal)':opt==='absent'?'var(--red)':opt==='OD'?'var(--navy)':'var(--amber)',color:'#fff',borderColor:'transparent'}
+                            : {background:'#fff',color:'var(--muted)',borderColor:'var(--line)'} }>
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="flex flex-col gap-4">
+          <div className="card p-4">
+            <div className="text-sm font-semibold mb-2" style={{color:'var(--navy)'}}>Weekly trend — {batches.find(b=>b.id===batchId)?.name}</div>
+            <MiniLineChart data={trend} dataKey="pct" labelKey="day" min={70} max={100} height={140} color="var(--navy)" />
+          </div>
+          <div className="card p-4">
+            <div className="text-sm font-semibold mb-2" style={{color:'var(--navy)'}}>Auto absentee alert</div>
+            {absentees.length===0
+              ? <div className="text-xs" style={{color:'var(--muted)'}}>No absentees marked yet today.</div>
+              : (
+                <div className="flex flex-col gap-2">
+                  {absentees.map(s=>(
+                    <div key={s.id} className="text-xs flex items-center justify-between">
+                      <span style={{color:'var(--navy)'}}>{s.name}</span>
+                      <Badge tone="red">SMS queued</Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Tests & Study Materials ---------------- */
+function TestsMaterials({tests,setTests,materials,setMaterials,batches}){
+  const [showTestModal,setShowTestModal] = useState(false);
+  const [showAIModal,setShowAIModal] = useState(false);
+  const [aiStage,setAiStage] = useState('idle');
+  const [testForm,setTestForm] = useState({title:'',batch:batches[0].name,max:100});
+
+  function addTest(e){
+    e.preventDefault();
+    setTests([{id:'t'+Date.now(),title:testForm.title||'Untitled Test',batch:testForm.batch,date:'2026-07-14',avg:0,max:Number(testForm.max),submissions:0},...tests]);
+    setShowTestModal(false);
+    setTestForm({title:'',batch:batches[0].name,max:100});
+  }
+
+  function runAI(){
+    setAiStage('generating');
+    setTimeout(()=>setAiStage('done'),1400);
+  }
+
+  return (
+    <div className="fade-in">
+      <SectionHeader eyebrow="Assessment" title="Tests & Study Materials" action={
+        <div className="flex gap-2">
+          <Button variant="secondary" onClick={()=>{setShowAIModal(true);setAiStage('idle');}}>AI Question Generator</Button>
+          <Button variant="amber" onClick={()=>setShowTestModal(true)}>+ New Test</Button>
+        </div>
+      } />
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+        <div className="card p-5">
+          <div className="text-sm font-semibold mb-3" style={{color:'var(--navy)'}}>Recent tests</div>
+          <div className="flex flex-col gap-3">
+            {tests.map(t=>(
+              <div key={t.id} className="flex items-center justify-between p-3 rounded-lg" style={{background:'#F7F6F1'}}>
+                <div>
+                  <div className="font-medium text-sm" style={{color:'var(--navy)'}}>{t.title}</div>
+                  <div className="text-xs" style={{color:'var(--muted)'}}>{t.batch} · {t.date} · {t.submissions} submissions</div>
+                </div>
+                <Badge tone="teal">{t.avg}/{t.max} avg</Badge>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="card p-5">
+          <div className="text-sm font-semibold mb-3" style={{color:'var(--navy)'}}>Study materials</div>
+          <div className="flex flex-col gap-3">
+            {materials.map(m=>(
+              <div key={m.id} className="flex items-center justify-between p-3 rounded-lg" style={{background:'#F7F6F1'}}>
+                <div>
+                  <div className="font-medium text-sm" style={{color:'var(--navy)'}}>{m.title}</div>
+                  <div className="text-xs" style={{color:'var(--muted)'}}>{m.batch} · uploaded {m.uploaded}</div>
+                </div>
+                <Badge tone={m.type==='PDF'?'navy':m.type==='Video'?'amber':'teal'}>{m.type}</Badge>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <Modal open={showTestModal} onClose={()=>setShowTestModal(false)} title="Create new test">
+        <form onSubmit={addTest} className="flex flex-col gap-3">
+          <label className="text-sm font-medium" style={{color:'var(--navy)'}}>Test title
+            <input className="w-full mt-1 p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={testForm.title} onChange={e=>setTestForm({...testForm,title:e.target.value})} placeholder="e.g. Chemistry Unit Test 3" />
+          </label>
+          <label className="text-sm font-medium" style={{color:'var(--navy)'}}>Batch
+            <select className="w-full mt-1 p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={testForm.batch} onChange={e=>setTestForm({...testForm,batch:e.target.value})}>
+              {batches.map(b=><option key={b.id} value={b.name}>{b.name}</option>)}
+            </select>
+          </label>
+          <label className="text-sm font-medium" style={{color:'var(--navy)'}}>Max marks
+            <input type="number" className="w-full mt-1 p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={testForm.max} onChange={e=>setTestForm({...testForm,max:e.target.value})} />
+          </label>
+          <Button type="submit" className="mt-2">Create test</Button>
+        </form>
+      </Modal>
+
+      <Modal open={showAIModal} onClose={()=>setShowAIModal(false)} title="AI-powered question generation">
+        {aiStage==='idle' && (
+          <div className="flex flex-col gap-3">
+            <p className="text-sm" style={{color:'var(--muted)'}}>Upload a document and generate a draft question set from its content.</p>
+            <div className="border-2 border-dashed rounded-lg p-6 text-center text-sm" style={{borderColor:'var(--line)',color:'var(--muted)'}}>Drop a PDF/DOCX here, or click to browse</div>
+            <Button onClick={runAI}>Generate questions</Button>
+          </div>
+        )}
+        {aiStage==='generating' && (
+          <div className="text-sm py-6 text-center" style={{color:'var(--muted)'}}>Analysing document and drafting questions…</div>
+        )}
+        {aiStage==='done' && (
+          <div className="flex flex-col gap-2 text-sm">
+            {['What is the SI unit of angular momentum?','Define Le Chatelier\'s principle with an example.','Solve for x: 2x² − 5x + 3 = 0','Explain the significance of the Doppler effect in astronomy.'].map((q,i)=>
+              <div key={i} className="p-2 rounded-lg" style={{background:'#F7F6F1'}}>{i+1}. {q}</div>)}
+            <Button className="mt-2" onClick={()=>setShowAIModal(false)}>Add to test bank</Button>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
+/* ---------------- Timetable ---------------- */
+function Timetable(){
+  const [grid] = useState(genTimetable());
+  return (
+    <div className="fade-in">
+      <SectionHeader eyebrow="Scheduling" title="Class Timetable" />
+      <div className="card p-4 overflow-x-auto">
+        <table className="w-full text-xs border-separate" style={{borderSpacing:'6px'}}>
+          <thead>
+            <tr>
+              <th className="text-left w-20"></th>
+              {DAYS.map(d=><th key={d} className="text-left px-1 py-1 font-semibold" style={{color:'var(--navy)'}}>{d}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {SLOTS.map(slot=>(
+              <tr key={slot}>
+                <td className="font-semibold whitespace-nowrap py-2" style={{color:'var(--muted)'}}>{slot}</td>
+                {DAYS.map(d=>{
+                  const cell = grid[d][slot];
+                  return (
+                    <td key={d+slot} className="align-top">
+                      {cell ? (
+                        <div className="p-2 rounded-lg" style={{background:'#EEF0FA',minWidth:120}}>
+                          <div className="font-semibold" style={{color:'var(--navy)'}}>{cell.batch}</div>
+                          <div style={{color:'var(--muted)'}}>{cell.faculty}</div>
+                          <div style={{color:'var(--muted)'}}>{cell.room}</div>
+                        </div>
+                      ) : <div className="p-2 rounded-lg text-center" style={{background:'#F7F6F1',color:'var(--muted)',minWidth:120}}>—</div>}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Communication ---------------- */
+function Communication({announcements,setAnnouncements}){
+  const [form,setForm] = useState({title:'',audience:'Students',channel:'App'});
+  function send(e){
+    e.preventDefault();
+    setAnnouncements([{id:'a'+Date.now(),title:form.title||'Untitled announcement',audience:form.audience,channel:form.channel,date:'2026-07-14'},...announcements]);
+    setForm({title:'',audience:'Students',channel:'App'});
+  }
+  return (
+    <div className="fade-in">
+      <SectionHeader eyebrow="Outreach" title="Communication & Notifications" />
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <form onSubmit={send} className="card p-5 flex flex-col gap-3">
+          <div className="text-sm font-semibold mb-1" style={{color:'var(--navy)'}}>Broadcast a message</div>
+          <input className="p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} placeholder="Message title" value={form.title} onChange={e=>setForm({...form,title:e.target.value})} />
+          <select className="p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={form.audience} onChange={e=>setForm({...form,audience:e.target.value})}>
+            <option>Students</option><option>Parents</option><option>Faculty</option><option>All</option>
+          </select>
+          <select className="p-2 rounded-sm border focus-ring" style={{borderColor:'var(--line)'}} value={form.channel} onChange={e=>setForm({...form,channel:e.target.value})}>
+            <option>App</option><option>WhatsApp</option><option>App + WhatsApp</option><option>SMS</option>
+          </select>
+          <Button type="submit">Send broadcast</Button>
+        </form>
+        <div className="card p-5 lg:col-span-2">
+          <div className="text-sm font-semibold mb-3" style={{color:'var(--navy)'}}>Recent notifications</div>
+          <div className="flex flex-col gap-3">
+            {announcements.map(a=>(
+              <div key={a.id} className="flex items-center justify-between p-3 rounded-lg" style={{background:'#F7F6F1'}}>
+                <div>
+                  <div className="font-medium text-sm" style={{color:'var(--navy)'}}>{a.title}</div>
+                  <div className="text-xs" style={{color:'var(--muted)'}}>To: {a.audience} · {a.date}</div>
+                </div>
+                <Badge tone={a.channel.includes('WhatsApp')?'teal':'navy'}>{a.channel}</Badge>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- App shell ---------------- */
+const NAV = [
+  {key:'dashboard',label:'Dashboard',icon:'▦'},
+  {key:'courses',label:'Courses & Batches',icon:'▤'},
+  {key:'students',label:'Students',icon:'◐'},
+  {key:'attendance',label:'Attendance',icon:'✓'},
+  {key:'tests',label:'Tests & Materials',icon:'✎'},
+  {key:'timetable',label:'Timetable',icon:'▥'},
+  {key:'comms',label:'Communication',icon:'✉'},
+];
+
+function App(){
+  const [tab,setTab] = useState('dashboard');
+  const [batches,setBatches] = useState(batchSeed);
+  const [students,setStudents] = useState(STUDENTS_SEED);
+  const [tests,setTests] = useState(TESTS_SEED);
+  const [materials] = useState(MATERIALS_SEED);
+  const [announcements,setAnnouncements] = useState(ANNOUNCEMENTS_SEED);
+  const [navOpen,setNavOpen] = useState(false);
+
+  const activeLabel = NAV.find(n=>n.key===tab)?.label;
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      {/* Top navbar */}
+      <header className="flex items-center justify-between px-4 py-2 z-50" style={{background:'var(--navy-dark)',borderBottom:'3px solid var(--amber)'}}>
+        <div className="flex items-center gap-3">
+          <button className="lg:hidden text-xl text-white" onClick={()=>setNavOpen(!navOpen)}>☰</button>
+          <div className="w-8 h-8 rounded-sm flex items-center justify-center font-bold text-sm" style={{background:'#fff',color:'var(--navy-dark)'}}>AV</div>
+          <div>
+            <div className="text-white text-sm font-bold leading-tight">APNI VIDHYA</div>
+            <div className="text-xs leading-tight" style={{color:'#AFC6E0'}}>Learning & Skill Development — ERP Portal</div>
+          </div>
+        </div>
+        <div className="flex items-center gap-4 text-xs" style={{color:'#D7E4F1'}}>
+          <span className="hidden sm:inline">Tue, 14 Jul 2026</span>
+          <span className="hidden sm:inline">|</span>
+          <span className="hidden sm:inline">Admin: Aliya R.</span>
+          <div className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold" style={{background:'var(--amber)',color:'#fff'}}>A</div>
+        </div>
+      </header>
+
+      <div className="flex flex-1 min-h-0">
+        {/* Sidebar */}
+        <aside className={`fixed lg:static z-40 top-0 left-0 h-full lg:h-auto w-60 flex-shrink-0 flex flex-col transition-transform ${navOpen?'translate-x-0':'-translate-x-full'} lg:translate-x-0`} style={{background:'#fff',borderRight:'1px solid var(--line)'}}>
+          <div className="px-3 py-2 text-xs font-bold uppercase tracking-wide" style={{color:'#fff',background:'var(--navy)'}}>Main Menu</div>
+          <nav className="flex-1 flex flex-col">
+            {NAV.map(n=>(
+              <button key={n.key} onClick={()=>{setTab(n.key);setNavOpen(false);}}
+                className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-left border-b"
+                style={ tab===n.key
+                  ? {background:'var(--navy)',color:'#fff',borderColor:'var(--navy)',fontWeight:600}
+                  : {background:'#fff',color:'#243447',borderColor:'#EEF2F5'} }>
+                <span style={{opacity:.85}}>{n.icon}</span>{n.label}
+              </button>
+            ))}
+          </nav>
+          <div className="px-4 py-3 text-xs" style={{color:'var(--muted)',borderTop:'1px solid var(--line)'}}>
+            ERP v2.3 &middot; Academic Year 2026-27
+          </div>
+        </aside>
+
+        {/* Main */}
+        <div className="flex-1 flex flex-col min-w-0">
+          <div className="px-5 lg:px-8 pt-3">
+            <div className="crumb"><b>Home</b> &nbsp;›&nbsp; {activeLabel}</div>
+          </div>
+          <main className="flex-1 p-5 lg:p-8 pt-3 overflow-y-auto">
+            {tab==='dashboard' && <Dashboard students={students} batches={batches} tests={tests} />}
+            {tab==='courses' && <CoursesBatches courses={COURSES} batches={batches} setBatches={setBatches} />}
+            {tab==='students' && <StudentManagement students={students} setStudents={setStudents} batches={batches} />}
+            {tab==='attendance' && <Attendance students={students} batches={batches} />}
+            {tab==='tests' && <TestsMaterials tests={tests} setTests={setTests} materials={materials} batches={batches} />}
+            {tab==='timetable' && <Timetable />}
+            {tab==='comms' && <Communication announcements={announcements} setAnnouncements={setAnnouncements} />}
+          </main>
+        </div>
+        {navOpen && <div className="fixed inset-0 z-30 lg:hidden" style={{background:'rgba(0,0,0,0.3)'}} onClick={()=>setNavOpen(false)}></div>}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
